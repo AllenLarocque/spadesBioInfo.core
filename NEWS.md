@@ -1,3 +1,20 @@
+# spadesBioInfo.core 0.1.55
+
+* New spatial functions for plot-level data: `gridCoordinates()` builds sampling-grid coordinates;
+  `withinSiteDistances()` and `spatialDistanceClasses()` give distances within sites and
+  distance classes for within-site pair distances.
+* `moranResidualTest()` and `residualIcc()`: Moran's I on residuals (within-site centred and
+  permuted), and the intraclass correlation of sites.
+* `distanceDecayBySite()`, `siteLevelTable()` and `decaySiteTest()`: per-site distance-decay
+  summaries, the site-level table they feed, and the site-level test (sites missing from the site
+  table are recorded, not dropped silently).
+* `dbmem()` and `selectDbmem()`: distance-based Moran's eigenvector maps, with forward selection.
+* `spatialVarPart()` and `siteMantel()`: variation partitioning on spatial terms, and partial
+  Mantel tests.
+* `computeDissimilarity()` has two new metrics: `"jaccard"` (presence-absence) and `"unifrac"`
+  (unweighted; needs a `phy_tree`).
+* `permute` is now an import.
+
 # spadesBioInfo.core 0.1.54
 
 * `costReport()`: a what-if key other than `ranks` and the data drivers only gives rows for steps
