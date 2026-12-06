@@ -185,3 +185,27 @@ test_that("correlogram numbers match a hand calculation", {
   }))))
   expect_lt(abs(cg$expected[2] - ex), 0.1)
 })
+
+test_that("residuals constant within sites up to rounding give NA", {
+  g <- expand.grid(x = 0:2, y = 0:2)
+  co <- mkCoords(rep(g$x * 10, 4), rep(g$y * 10, 4), rep(1:4, each = 9))
+  # 0.1 + 0.2 - 0.3 is about 5.6e-17, not 0: the spread left after centring
+  y <- rep(c(0.3, 2.1, 3.9, 8.7), each = 9) + rep(c(0, 0.1 + 0.2 - 0.3), length.out = 36)
+  r <- setNames(stats::residuals(stats::lm(y ~ 1)), co$sampleId)
+  expect_message(out <- moranResidualTest(r, co, nPerm = 19), "constant within")
+  expect_true(is.na(out$summary$I))
+  expect_true(all(is.na(out$bySite$I)))
+  expect_equal(nrow(out$correlogram), 0)
+})
+
+test_that("residuals of a site-mean model on site-constant data give NA", {
+  g <- expand.grid(x = 0:2, y = 0:2)
+  co <- mkCoords(rep(g$x * 10, 4), rep(g$y * 10, 4), rep(1:4, each = 9))
+  site <- factor(rep(1:4, each = 9))
+  y <- rep(c(0.3, 2.1, 3.9, 8.7), each = 9)
+  # every residual is rounding noise, so the relative check alone cannot see it
+  r <- setNames(stats::residuals(stats::lm(y ~ site)), co$sampleId)
+  expect_message(out <- moranResidualTest(r, co, nPerm = 19), "constant within")
+  expect_true(is.na(out$summary$I))
+  expect_true(all(is.na(out$bySite$I)))
+})

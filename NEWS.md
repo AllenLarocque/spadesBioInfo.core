@@ -1,3 +1,13 @@
+# spadesBioInfo.core 0.1.56
+
+* `withinSiteDistances()` rounds distances to 1e-6 m, so equal spacings on rotated grids compare
+  equal (distance classes, shared ranges and correlogram classes no longer split on rounding
+  noise). Distances below 5e-7 m become 0 (treated as coincident).
+* `dbmem()`: distances are rounded to 1e-6 m before the truncation test, so a rotated grid gives
+  the same number of vectors with the same eigenvalues as an unrotated one.
+* `moranResidualTest()`: residuals that are constant within every site up to rounding noise now
+  give NA with the "constant within every site" message, and no per-site I from that noise.
+
 # spadesBioInfo.core 0.1.55
 
 * New spatial functions for plot-level data: `gridCoordinates()` builds sampling-grid coordinates;

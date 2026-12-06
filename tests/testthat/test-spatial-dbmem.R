@@ -194,3 +194,18 @@ test_that("dbmem stops when vector names clash between sites", {
                    x_m = g$x * 10, y_m = g$y * 10)
   expect_error(dbmem(co), "clash.*'1'.*'X1'")
 })
+
+test_that("dbmem does not depend on grid rotation", {
+  g <- gridSite()
+  turned <- function(deg) {
+    a <- deg * pi / 180
+    transform(g, x_m = g$x_m * cos(a) - g$y_m * sin(a),
+              y_m = g$x_m * sin(a) + g$y_m * cos(a))
+  }
+  e0 <- dbmem(turned(0))$eigen
+  for (deg in c(17, 61)) {
+    e <- dbmem(turned(deg))$eigen
+    expect_equal(nrow(e), nrow(e0))
+    expect_equal(e$eigenvalue, e0$eigenvalue, tolerance = 1e-8)
+  }
+})
