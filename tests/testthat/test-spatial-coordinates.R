@@ -64,7 +64,8 @@ test_that("withinSiteDistances", {
                    x_m = c(0, 3, 0, 7), y_m = c(0, 4, 10, 7))
   d <- withinSiteDistances(co)
   expect_equal(nrow(d), 3)
-  expect_equal(d$distance, c(5, 10, sqrt(45)), tolerance = tol)
+  # distances are rounded to 1e-6 m
+  expect_equal(d$distance, c(5, 10, round(sqrt(45), 6)), tolerance = tol)
   expect_equal(d$idA, c("a1", "a1", "a2"))
   expect_equal(d$idB, c("a2", "a3", "a3"))
   expect_false("b" %in% d$site)
@@ -101,4 +102,25 @@ test_that("missing layout fields stop naming the field", {
   expect_error(gridCoordinates(lay(edge_e_m = NA), 1), "edge_e_m")
   # true bearings do not need a declination; spacing_y_m NA is legal
   expect_no_error(gridCoordinates(lay(declination_deg = NA), 1))
+})
+
+# A 9 x 9 grid at 10 m turned to `bearing`; coordinates carry ~1e-15 m noise.
+rotatedSite <- function(bearing, site) {
+  g <- gridCoordinates(lay(bearing_cols_deg = bearing, bearing_rows_deg = bearing + 90), 1:81)
+  data.frame(sampleId = paste0(site, "_", g$grid_point), site = site,
+             x_m = g$x_m, y_m = g$y_m, stringsAsFactors = FALSE)
+}
+
+test_that("rotated grids give exact nominal distances", {
+  pr <- withinSiteDistances(rotatedSite(37, "a"))
+  near <- pr$distance[abs(pr$distance - 10) < 1e-6]
+  expect_length(near, 144)
+  expect_true(all(near == 10))
+})
+
+test_that("shared distance classes over rotated sites start at the spacing", {
+  co <- rbind(rotatedSite(37, "a"), rotatedSite(127, "b"), rotatedSite(200, "c"))
+  cl <- spatialDistanceClasses(withinSiteDistances(co), shared = TRUE)
+  expect_identical(cl$lower, 10)
+  expect_length(cl$sites_excluded, 0)
 })

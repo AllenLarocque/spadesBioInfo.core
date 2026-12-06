@@ -80,7 +80,8 @@ gridCoordinates <- function(layout, points) {
 
 #' Euclidean distances between all unordered sample pairs within each site.
 #' `coords` has `sampleId`, `site`, `x_m`, `y_m`. Returns `idA`, `idB`, `site`,
-#' `distance` with `idA < idB`; zero distances are kept.
+#' `distance` with `idA < idB`; zero distances are kept. Distances are rounded
+#' to 1e-6 m so equal spacings on rotated grids compare equal.
 #' @export
 withinSiteDistances <- function(coords) {
   parts <- lapply(split(coords, coords$site), function(s) {
@@ -90,8 +91,8 @@ withinSiteDistances <- function(coords) {
     data.frame(idA = as.character(s$sampleId[ij[1, ]]),
                idB = as.character(s$sampleId[ij[2, ]]),
                site = as.character(s$site[1]),
-               distance = sqrt((s$x_m[ij[1, ]] - s$x_m[ij[2, ]])^2 +
-                               (s$y_m[ij[1, ]] - s$y_m[ij[2, ]])^2),
+               distance = round(sqrt((s$x_m[ij[1, ]] - s$x_m[ij[2, ]])^2 +
+                                     (s$y_m[ij[1, ]] - s$y_m[ij[2, ]])^2), 6),
                stringsAsFactors = FALSE)
   })
   out <- do.call(rbind, parts)

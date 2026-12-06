@@ -1,7 +1,8 @@
 # dbMEM weights for one site's positions (matrix, one row per core). `t` is
 # the longest edge of the minimum spanning tree. Coincident cores get weight 1.
+# Distances are rounded to 1e-6 m so `d <= t` is not split by rounding noise.
 .dbmemWeights <- function(xy) {
-  dd <- stats::dist(xy)
+  dd <- round(stats::dist(xy), 6)
   t <- max(vegan::spantree(dd)$dist)
   d <- unname(as.matrix(dd))
   W <- (1 - (d / (4 * t))^2) * (d <= t)
@@ -30,7 +31,7 @@ dbmem <- function(coords) {
   for (s in sites) {
     rows <- which(site == s)
     xy <- cbind(coords$x_m[rows], coords$y_m[rows])
-    if (nrow(unique(xy)) < 3) {
+    if (nrow(unique(round(xy, 6))) < 3) {
       skip(s, "fewer than 3 distinct positions"); next
     }
     n <- length(rows)

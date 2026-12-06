@@ -52,9 +52,11 @@ spatialDistanceClasses <- function(pairs, classes = "auto", shared = FALSE,
 }
 
 # Moran's I for centred values z with weights W (full matrix), n and sum(W) given.
-.moranI <- function(z, W, n, ss) {
+# NA when z is constant: ss is rounding noise next to `ref` (the uncentred sum
+# of squares, floored at 1 so all-noise residuals count too).
+.moranI <- function(z, W, n, ss, ref = ss) {
   sw <- sum(W)
-  if (sw == 0 || ss == 0) return(NA_real_)
+  if (sw == 0 || ss <= 1e-20 * ref) return(NA_real_)
   (n / sw) * sum(z * (W %*% z)) / ss
 }
 
@@ -105,13 +107,15 @@ moranResidualTest <- function(resid, coords, nPerm = 999, classes = "auto") {
     Ws <- W[g, g, drop = FALSE]
     data.frame(site = s,
                I = if (length(g) < 2) NA_real_
-                   else .moranI(z[g], Ws, sum(rowSums(Ws) > 0), sum(z[g]^2)),
+                   else .moranI(z[g], Ws, sum(rowSums(Ws) > 0), sum(z[g]^2),
+                                max(1, sum(resid[g]^2))),
                n = length(g), stringsAsFactors = FALSE)
   }))
   noCorr <- data.frame(class_lower = numeric(), class_upper = numeric(),
                        I = numeric(), expected = numeric(), pairs = integer())
 
-  if (ss == 0) {
+  # Centred residuals that are only rounding noise count as constant.
+  if (ss <= 1e-20 * max(1, sum(resid^2))) {
     message(if (all(lengths(grp) < 2)) "no site has two or more samples"
             else "residuals are constant within every site")
     return(list(summary = sumRow(NA_real_), bySite = bySite, correlogram = noCorr))
