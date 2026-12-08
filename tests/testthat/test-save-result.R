@@ -1,3 +1,9 @@
+.pngDim <- function(f) {
+  b <- readBin(f, "raw", 24)
+  c(width = readBin(b[17:20], "integer", size = 4, endian = "big"),
+    height = readBin(b[21:24], "integer", size = 4, endian = "big"))
+}
+
 test_that("saveResult writes tables, models, and plots in the standard layout", {
   dir <- withr::local_tempdir()
   tbl <- data.frame(a = 1:2, b = c("x", "y"))
@@ -32,12 +38,6 @@ test_that("saveResult warns, naming the file, when a plot cannot be drawn", {
   expect_true(file.exists(file.path(base, "plots", "broken.rds")))
 })
 
-.pngDim <- function(f) {
-  b <- readBin(f, "raw", 24)
-  c(width = readBin(b[17:20], "integer", size = 4, endian = "big"),
-    height = readBin(b[21:24], "integer", size = 4, endian = "big"))
-}
-
 test_that("saveResult honours a plot's saveSize attribute", {
   dir <- withr::local_tempdir()
   gg <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) +
@@ -53,4 +53,14 @@ test_that("saveResult keeps 8 x 8 when there is no saveSize", {
         ggplot2::geom_point()
   base <- saveResult(dir, "myMod", plots = list(plain = gg))
   expect_equal(unname(.pngDim(file.path(base, "plots", "plain.png"))), c(800, 800))
+})
+
+test_that("saveResult warns and falls back to 8 x 8 on an invalid saveSize", {
+  dir <- withr::local_tempdir()
+  gg <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) +
+        ggplot2::geom_point()
+  attr(gg, "saveSize") <- c(4, -1)
+  expect_warning(base <- saveResult(dir, "myMod", plots = list(bad = gg)),
+                 "ignoring invalid saveSize for bad")
+  expect_equal(unname(.pngDim(file.path(base, "plots", "bad.png"))), c(800, 800))
 })
