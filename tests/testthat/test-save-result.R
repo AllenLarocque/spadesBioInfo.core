@@ -31,3 +31,26 @@ test_that("saveResult warns, naming the file, when a plot cannot be drawn", {
   expect_warning(base <- saveResult(dir, "myMod", plots = list(broken = bad)), "broken\\.png")
   expect_true(file.exists(file.path(base, "plots", "broken.rds")))
 })
+
+.pngDim <- function(f) {
+  b <- readBin(f, "raw", 24)
+  c(width = readBin(b[17:20], "integer", size = 4, endian = "big"),
+    height = readBin(b[21:24], "integer", size = 4, endian = "big"))
+}
+
+test_that("saveResult honours a plot's saveSize attribute", {
+  dir <- withr::local_tempdir()
+  gg <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) +
+        ggplot2::geom_point()
+  attr(gg, "saveSize") <- c(4, 6)
+  base <- saveResult(dir, "myMod", plots = list(sized = gg))
+  expect_equal(unname(.pngDim(file.path(base, "plots", "sized.png"))), c(400, 600))
+})
+
+test_that("saveResult keeps 8 x 8 when there is no saveSize", {
+  dir <- withr::local_tempdir()
+  gg <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) +
+        ggplot2::geom_point()
+  base <- saveResult(dir, "myMod", plots = list(plain = gg))
+  expect_equal(unname(.pngDim(file.path(base, "plots", "plain.png"))), c(800, 800))
+})

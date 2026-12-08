@@ -1,3 +1,8 @@
+# spadesBioInfo.core 0.1.57
+
+* `saveResult()` writes a plot's PNG at `attr(p, "saveSize")` (`c(width, height)` in inches) when
+  the plot carries one, and at 8 x 8 as before otherwise. The RDS is unchanged.
+
 # spadesBioInfo.core 0.1.56
 
 * `withinSiteDistances()` rounds distances to 1e-6 m, so equal spacings on rotated grids compare
