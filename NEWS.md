@@ -1,3 +1,20 @@
+# spadesBioInfo.core 0.1.59
+
+* `writeRunInfo()`, `readRunInfo()` and `checkRunFinished()` write, read and verify a run manifest
+  (`runInfo.csv`) that says which modules a finished run completed and when it started.
+* `crossSource()`, `readRunTables()` and `emptyCoverage()` read one family of keyed tables from
+  several finished runs, with a coverage record (present, absent, stale, unreadable, schema
+  mismatch) per amplicon and table.
+* `checkRunDesign()` and `runProvenance()` check that runs share a study design and record where
+  each run came from.
+* `crossFamilyRegistry()` lists the cross-run families and their sources; `compareAssembly()`,
+  `compareResponse()`, `compareAlpha()` and `compareCommunity()` turn them into one comparison
+  table per family (alpha adds per-pair Spearman correlations; community counts permanova,
+  betadisper, RDA and differential-abundance hits once per amplicon, subset and distance).
+* `selectSubsets()` and `validateSubsetPairs()` choose the subsets a comparison shows and check
+  subset pairs; `flagNumericallyIdentical()` marks response strata that are the same in every
+  amplicon.
+
 # spadesBioInfo.core 0.1.58
 
 * `saveResult()` warns ("ignoring invalid saveSize for <name>") when a plot's `saveSize` attribute
