@@ -11,7 +11,8 @@
 #' @param models named list of fitted model objects.
 #' @param plots  named list of ggplot/patchwork objects (NULL entries skipped). A plot that
 #'   cannot be drawn keeps its .rds and gives a warning naming the .png. A plot with a numeric
-#'   `attr(p, "saveSize") = c(width, height)` (inches) is written at that size, otherwise 8 x 8.
+#'   `attr(p, "saveSize") = c(width, height)` (inches) is written at that size, otherwise 8 x 8 (an invalid
+#'   `saveSize` warns and gives 8 x 8).
 #' @return invisibly the module output directory.
 #' @export
 saveResult <- function(outputDir, moduleName, tables = list(),
@@ -33,8 +34,11 @@ saveResult <- function(outputDir, moduleName, tables = list(),
     saveRDS(p, file.path(base, "plots", paste0(nm, ".rds")))
     png <- file.path(base, "plots", paste0(nm, ".png"))
     size <- attr(p, "saveSize", exact = TRUE)
-    if (!(is.numeric(size) && length(size) == 2L && all(is.finite(size)) && all(size > 0)))
+    if (!(is.numeric(size) && length(size) == 2L && all(is.finite(size)) && all(size > 0))) {
+      if (!is.null(size))
+        warning("saveResult: ignoring invalid saveSize for ", nm, call. = FALSE)
       size <- c(8, 8)
+    }
     tryCatch(
       ggplot2::ggsave(png, plot = p, width = size[1], height = size[2], dpi = 100),
       error = function(e) warning("saveResult: could not write ", png, ": ",

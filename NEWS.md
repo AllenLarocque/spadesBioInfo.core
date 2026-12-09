@@ -1,3 +1,8 @@
+# spadesBioInfo.core 0.1.58
+
+* `saveResult()` warns ("ignoring invalid saveSize for <name>") when a plot's `saveSize` attribute
+  is not two finite positive numbers, and writes that plot at 8 x 8 as before.
+
 # spadesBioInfo.core 0.1.57
 
 * `saveResult()` writes a plot's PNG at `attr(p, "saveSize")` (`c(width, height)` in inches) when
