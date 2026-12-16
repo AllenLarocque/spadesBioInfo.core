@@ -16,7 +16,7 @@ test_that("identical metadata response flagged in both", {
   r <- two(mkCoef("ampA"), mkCoef("ampB"))
   d <- compareResponse(r, NULL, prm())$tables$responseEffectsAcross
   expect_equal(nrow(d), 4L); expect_true(all(d$numerically_identical)); expect_true(all(d$selected))
-  expect_equal(names(d), c("subset", "selected", "response", "structure", "term", "amplicon", "estimate",
+  expect_equal(names(d), c("stream", "subset", "selected", "response", "structure", "term", "amplicon", "estimate",
                            "conf_low", "conf_high", "p_value", "converged", "n_obs", "numerically_identical"))
 })
 
@@ -58,7 +58,7 @@ test_that("converged and n_obs from glance; empty is typed", {
   e <- compareResponse(list(), NULL, prm())$tables$responseEffectsAcross
   expect_equal(nrow(e), 0L)
   expect_equal(unname(vapply(e, class, "")),
-               c("character", "logical", "character", "character", "character", "character",
+               c("character", "character", "logical", "character", "character", "character", "character",
                  "numeric", "numeric", "numeric", "numeric", "logical", "integer", "logical"))
 })
 

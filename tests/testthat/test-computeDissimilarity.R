@@ -23,3 +23,11 @@ test_that("computeDissimilarity is invariant to otu_table orientation", {
     expect_equal(as.matrix(computeDissimilarity(psT, metric)),
                  as.matrix(computeDissimilarity(ps, metric)))
 })
+
+test_that("hellinger is Euclidean on Hellinger-transformed counts; euclidean is the plain distance", {
+  ps <- makeDissimPs()
+  m <- t(as(phyloseq::otu_table(ps), "matrix"))
+  expect_equal(as.matrix(computeDissimilarity(ps, "hellinger")),
+               as.matrix(stats::dist(sqrt(m / rowSums(m)))))
+  expect_equal(as.matrix(computeDissimilarity(ps, "euclidean")), as.matrix(stats::dist(m)))
+})

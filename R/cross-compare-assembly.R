@@ -4,9 +4,14 @@
 #' @param rows named list of stacked source tables (from `readRunTables()`).
 #' @param ds study design (unused here).
 #' @param params list with `amplicons` and `subsets`.
-#' @return `list(tables = list(assemblyAcross = <data.frame>), coverage)`.
+#' @return `list(tables = list(assemblyAcross = <data.frame>), coverage)`; the table leads with `stream`.
+#'   Each engine is compared only on the streams its amplicons share.
 #' @export
-compareAssembly <- function(rows, ds, params) {
+compareAssembly <- function(rows, ds, params)
+  .compareByStream("assembly", rows, params, c("nst", "snm", "fava", "icamp"), .assemblyOne)
+
+# The assembly table of one stream.
+.assemblyOne <- function(rows, selected, stream) {
   chr <- function(x) as.character(x)
   num <- function(x) as.numeric(x)
   piece <- function(engine, x, metric, comparison, group, group2, value, lower, upper, p, subset) {
@@ -51,10 +56,9 @@ compareAssembly <- function(rows, ds, params) {
   }
   out$signal_fallback <- as.logical(out$signal_fallback)
   out$n <- as.integer(out$n)
-  ch <- .chooseSubsets("assembly", .stackSubsets(rows, c("nst", "snm", "fava", "icamp")), params)
-  out$selected <- out$subset %in% ch$selected
+  out$selected <- out$subset %in% selected
   out <- out[c("engine", "metric", "comparison", "group", "group2", "subset", "selected", "amplicon",
                "value", "lower", "upper", "p", "n", "signal_fallback", "signal_ra_sig_adj",
                "signal_r_cumulative_ds", "signal_p_cumulative_ds")]
-  list(tables = list(assemblyAcross = out), coverage = ch$coverage)
+  list(assemblyAcross = out)
 }

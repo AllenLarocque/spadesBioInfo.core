@@ -59,7 +59,7 @@ test_that("extra columns are dropped, so differing extras still stack", {
          y = mk("y", list(modA = list(tabA = data.frame(id = "b", v = 2, e2 = 5)))))
   res <- read1(f)
   expect_true(all(res$coverage$status == "present"))
-  expect_equal(names(res$rows$alpha), c("amplicon", "id", "v"))
+  expect_equal(names(res$rows$alpha), c("amplicon", "stream", "id", "v"))
   expect_equal(res$rows$alpha$amplicon, c("x", "y"))
 })
 
@@ -102,5 +102,5 @@ test_that("extra columns named by a function survive readRunTables", {
   s <- list(alpha = crossSource("modA", "tabA", keys = c("sampleId", "subset"), values = character(0),
                                 extra = function(n) intersect(alphaMetricColumns(), n)))
   res <- read1(f, s)
-  expect_setequal(names(res$rows$alpha), c("amplicon", "sampleId", "subset", "Shannon", "Chao1"))
+  expect_setequal(names(res$rows$alpha), c("amplicon", "stream", "sampleId", "subset", "Shannon", "Chao1"))
 })

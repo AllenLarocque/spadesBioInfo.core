@@ -1,14 +1,19 @@
 # Benchmark harness (spec 3 wave 2): subsample, build the ladder of points, run each point in a
 # fresh Rscript child, and estimate each point's memory before launching it.
 
-# Run `expr` with `seed`, leaving the caller's RNG state as it was.
+# Run `expr` with `seed`, leaving the caller's RNG state as it was. The kind of generator is fixed,
+# so a parallel worker (L'Ecuyer) gets the same numbers as the main session.
 .withSeed <- function(seed, expr) {
+  kinds <- RNGkind()
   had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
   old <- if (had) get(".Random.seed", envir = globalenv(), inherits = FALSE)
-  on.exit(if (had) assign(".Random.seed", old, envir = globalenv())
-          else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
-            rm(".Random.seed", envir = globalenv()))
-  set.seed(seed)
+  on.exit({
+    do.call(RNGkind, as.list(kinds))
+    if (had) assign(".Random.seed", old, envir = globalenv())
+    else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+      rm(".Random.seed", envir = globalenv())
+  })
+  set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
   expr
 }
 

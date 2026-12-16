@@ -7,8 +7,10 @@ clrTransform <- function(mat, pseudocount = 1) {
 }
 
 #' Pairwise sample dissimilarity for a phyloseq.
-#' metric: "bray"/"euclidean" via vegan::vegdist; "aitchison" via Euclidean on CLR;
-#' "jaccard" on presence-absence; "unifrac" (unweighted) needs a phy_tree.
+#' metric: "bray", "euclidean" (the table as it is) and "hellinger" (Euclidean on
+#' Hellinger-transformed counts) via vegan::vegdist; "aitchison" via Euclidean on CLR;
+#' "jaccard" on presence-absence; "unifrac" (unweighted) needs a rooted phy_tree with
+#' branch lengths, and is right for nodes with any number of children.
 #' Guarded against a taxa-are-cols input so the samples x taxa transpose is robust.
 #' @export
 computeDissimilarity <- function(ps, metric, pseudocount = 1) {
@@ -19,9 +21,7 @@ computeDissimilarity <- function(ps, metric, pseudocount = 1) {
   } else if (metric == "jaccard") {
     vegan::vegdist(otu, method = "jaccard", binary = TRUE)
   } else if (metric == "unifrac") {
-    if (is.null(phyloseq::phy_tree(ps, errorIfNULL = FALSE)))
-      stop("computeDissimilarity: 'unifrac' needs a phy_tree", call. = FALSE)
-    phyloseq::UniFrac(ps, weighted = FALSE)
+    .asDist(.unifracMatrix(otu, .unifracTree(ps, "computeDissimilarity: ")), metric)
   } else {
     vegan::vegdist(otu, method = metric)
   }

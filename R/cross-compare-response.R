@@ -2,10 +2,10 @@
 
 #' Flag response-model strata whose results are numerically identical across amplicons.
 #'
-#' A `subset x response x structure` stratum is flagged when every amplicon has it, with equal
-#' `formula`, `family`, `n_obs`, `sample_source`, the same terms, and equal `estimate` and
-#' `std_error`. Two values are equal when `a == b` (including both `NA`) or
-#' `abs(a - b) <= tol * max(abs(a), abs(b))`.
+#' A `stream x cohort x subset x response x structure` stratum is flagged when every amplicon has it,
+#' with equal `formula`, `family`, `n_obs`, `sample_source`, the same terms, and equal `estimate` and
+#' `std_error`. Tables without `stream` or `cohort` have one of each. Two values are equal when `a == b`
+#' (including both `NA`) or `abs(a - b) <= tol * max(abs(a), abs(b))`.
 #' @param coef stacked `coefficients` rows (with `amplicon`).
 #' @param glance stacked `glance` rows (with `amplicon`, `subset`, `model_id`, `n_obs`).
 #' @param tol relative tolerance.
@@ -20,10 +20,9 @@ flagNumericallyIdentical <- function(coef, glance, tol = 1e-8, amplicons = uniqu
     close <- !is.na(a) & !is.na(b) & abs(a - b) <= tol * pmax(abs(a), abs(b))
     same | close
   }
-  nobs <- glance$n_obs[match(paste(coef$amplicon, coef$subset, coef$model_id, sep = "\r"),
-                             paste(glance$amplicon, glance$subset, glance$model_id, sep = "\r"))]
+  nobs <- glance$n_obs[match(.modelKey(coef), .modelKey(glance))]
   allAmp <- unique(as.character(amplicons))
-  key <- paste(coef$subset, coef$response, coef$structure, sep = "\r")
+  key <- paste(.streamOf(coef), .cohortOf(coef), coef$subset, coef$response, coef$structure, sep = "\r")
   one <- function(v) paste(sort(unique(as.character(v))), collapse = "\r")
   for (k in unique(key)) {
     i <- which(key == k)
@@ -46,13 +45,28 @@ flagNumericallyIdentical <- function(coef, glance, tol = 1e-8, amplicons = uniqu
   out
 }
 
+# What links a coefficient row to its model's glance row.
+.modelKey <- function(x) paste(x$amplicon, .streamOf(x), .cohortOf(x), x$subset, x$model_id, sep = "\r")
+
 #' Compare response-model effects across amplicons.
+#'
+#' Only models of the whole cohort are compared; fixed-cohort fits are left out. Streams are matched for
+#' each response, because responses that do not come from the sequences have none.
 #' @param rows named list with `coefficients` and `glance` (from `readRunTables()`).
 #' @param ds study design (unused here).
 #' @param params list with `amplicons` and `subsets`.
-#' @return `list(tables = list(responseEffectsAcross = <data.frame>), coverage)`.
+#' @return `list(tables = list(responseEffectsAcross = <data.frame>), coverage)`; the table leads with
+#'   `stream`.
 #' @export
 compareResponse <- function(rows, ds, params) {
+  if (!is.null(rows$coefficients))
+    rows$coefficients <- rows$coefficients[.cohortOf(rows$coefficients) == "all", , drop = FALSE]
+  .compareByStream("response", rows, params, "coefficients", within = "response",
+                   one = function(rows, selected, stream) .responseOne(rows, selected, params$amplicons))
+}
+
+# The response table of one stream.
+.responseOne <- function(rows, selected, amplicons) {
   cf <- rows$coefficients
   gl <- rows$glance
   if (is.null(cf)) cf <- data.frame(amplicon = character(), subset = character(), response = character(),
@@ -62,15 +76,14 @@ compareResponse <- function(rows, ds, params) {
                                     family = character(), sample_source = character())
   if (is.null(gl)) gl <- data.frame(amplicon = character(), subset = character(), model_id = character(),
                                     n_obs = integer(), converged = logical())
-  m <- match(paste(cf$amplicon, cf$subset, cf$model_id, sep = "\r"), paste(gl$amplicon, gl$subset, gl$model_id, sep = "\r"))
-  ch <- .chooseSubsets("response", .stackSubsets(list(coefficients = cf), "coefficients"), params)
-  out <- data.frame(subset = as.character(cf$subset), selected = as.character(cf$subset) %in% ch$selected,
+  m <- match(.modelKey(cf), .modelKey(gl))
+  out <- data.frame(subset = as.character(cf$subset), selected = as.character(cf$subset) %in% selected,
                     response = as.character(cf$response), structure = as.character(cf$structure),
                     term = as.character(cf$term), amplicon = as.character(cf$amplicon),
                     estimate = as.numeric(cf$estimate), conf_low = as.numeric(cf$conf_low),
                     conf_high = as.numeric(cf$conf_high), p_value = as.numeric(cf$p_value),
                     converged = as.logical(gl$converged[m]), n_obs = as.integer(gl$n_obs[m]),
-                    numerically_identical = flagNumericallyIdentical(cf, gl, amplicons = if (is.null(params$amplicons)) unique(as.character(cf$amplicon)) else params$amplicons),
+                    numerically_identical = flagNumericallyIdentical(cf, gl, amplicons = amplicons),
                     stringsAsFactors = FALSE)
-  list(tables = list(responseEffectsAcross = out), coverage = ch$coverage)
+  list(responseEffectsAcross = out)
 }

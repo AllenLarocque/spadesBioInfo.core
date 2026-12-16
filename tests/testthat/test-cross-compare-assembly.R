@@ -69,7 +69,7 @@ test_that("empty input gives typed zero-row table", {
     expect_equal(nrow(out$tables$assemblyAcross), 0L)
     expect_equal(nrow(out$coverage), 0L)
     expect_equal(vapply(out$tables$assemblyAcross, class, ""),
-                 c(engine = "character", metric = "character", comparison = "character",
+                 c(stream = "character", engine = "character", metric = "character", comparison = "character",
                    group = "character", group2 = "character", subset = "character",
                    selected = "logical", amplicon = "character", value = "numeric",
                    lower = "numeric", upper = "numeric", p = "numeric", n = "integer",

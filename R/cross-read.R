@@ -1,6 +1,7 @@
 # Read one family of keyed tables from several finished runs, with a coverage record per table.
 
 #' Describe one table to read from each run.
+#' Every table is also keyed by `stream`, the normalisation stream its rows were computed on.
 #' @param module module whose `tables/` folder holds it.
 #' @param table table name (file `<table>.rds`).
 #' @param keys,values names of the key and value columns it must have.
@@ -10,8 +11,16 @@
 #' @return a list.
 #' @export
 crossSource <- function(module, table, keys, values, unique = TRUE, extra = NULL) {
-  list(module = module, table = table, keys = keys, values = values, unique = unique,
+  list(module = module, table = table, keys = union("stream", keys), values = values, unique = unique,
        extra = extra)
+}
+
+# The stream and cohort of each row. A run made before streams has neither column: its stream is NA and
+# its cohort "all", as is the cohort of a row that has none.
+.streamOf <- function(x) if (is.null(x[["stream"]])) rep(NA_character_, nrow(x)) else as.character(x[["stream"]])
+.cohortOf <- function(x) {
+  co <- if (is.null(x[["cohort"]])) rep(NA_character_, nrow(x)) else as.character(x[["cohort"]])
+  ifelse(is.na(co), "all", co)
 }
 
 # Stack data.frames whose columns differ, filling missing columns with NA.
@@ -32,6 +41,9 @@ emptyCoverage <- function() {
 }
 
 #' Read the sources of one family from several runs.
+#'
+#' A table without a `stream` column (a run made before normalisation streams) is read as
+#' `stream = NA`. Where `cohort` is a key, a table or row without one is read as `"all"`.
 #' @param runs named character vector: amplicon -> run folder.
 #' @param sources named list of `crossSource()` objects (names are the source names).
 #' @param family label recorded in the coverage table.
@@ -62,6 +74,9 @@ readRunTables <- function(runs, sources, family, runInfo) {
           detail <- if (inherits(x, "error")) conditionMessage(x) else "not a data.frame"
           x <- NULL
         } else {
+          own <- names(x)
+          x[["stream"]] <- .streamOf(x)
+          if ("cohort" %in% s$keys) x[["cohort"]] <- .cohortOf(x)
           missingCols <- setdiff(c(s$keys, s$values), names(x))
           if (length(missingCols)) {
             status <- "schema_mismatch"
@@ -69,7 +84,7 @@ readRunTables <- function(runs, sources, family, runInfo) {
             x <- NULL
           } else if (s$unique && anyDuplicated(x[s$keys]) > 0L) {
             status <- "schema_mismatch"
-            d <- x[s$keys][anyDuplicated(x[s$keys]), , drop = FALSE]
+            d <- x[anyDuplicated(x[s$keys]), intersect(s$keys, own), drop = FALSE]
             detail <- paste("duplicate key:", paste(unlist(d), collapse = "/"))
             x <- NULL
           }

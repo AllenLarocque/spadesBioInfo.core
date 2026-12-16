@@ -82,8 +82,7 @@ resolveResponseSource <- function(response, coreResponses, coreMetadata, metrics
   # would be a deliberate, documented output change.
   srcNm  <- if (isCore) "coreMetadata" else "ps_metrics"
 
-  usable <- response %in% names(src) && !all(is.na(src[[response]]))
-  if (!usable) {
+  if (!.usableResponse(response, src)) {
     if (isCore)
       stop("responseRouting: '", response, "' is listed in the `coreResponses` ",
            "parameter but has no usable data in coreMetadata (it is absent, or ",
@@ -99,6 +98,9 @@ resolveResponseSource <- function(response, coreResponses, coreMetadata, metrics
   d <- src[!is.na(src[[response]]), , drop = FALSE]
   list(data = d, source = srcNm, n_obs = nrow(d), n_available = nrow(src))
 }
+# Present and not entirely NA.
+.usableResponse <- function(response, d) response %in% names(d) && !all(is.na(d[[response]]))
+
 #' Resolve every (subset, response) pair BEFORE fitting anything.
 #'
 #' `resolveResponseSource()` is called lazily inside `sweepSubset()`'s fitting loop, so on its
@@ -134,12 +136,152 @@ preflightResponses <- function(datBySubset, ds, coreResponses = character(0),
     }
   }
 
+  .stopUnresolved(problems)
+  TRUE
+}
+
+# Stop with every unresolved response listed; does nothing when there is none.
+.stopUnresolved <- function(problems) {
   if (length(problems))
     stop("responseRouting: ", length(problems),
          " response(s) could not be resolved to a usable sample set. ",
          "NOTHING was fitted. Every problem is listed below — fix them all in ",
          "one pass rather than rediscovering them one run at a time:\n",
          paste(problems, collapse = "\n"), call. = FALSE)
+}
 
+#' One data.frame of samples and metrics per stream and subset.
+#'
+#' A frame holds the samples with a row for that stream and subset in any of `tables`: their
+#' `sample_data` with every metric that exists for that stream and subset joined by sample id
+#' ([joinSampleTables()]), and unused factor levels dropped. A sample missing from one table has
+#' NA there. Every row must name a stream: a value that does not depend on normalisation belongs
+#' in `coreMetadata`, where it is not cut to the samples a stream kept.
+#'
+#' @param ps `ps_filtered`: the `sample_data`, in this sample order.
+#' @param tables named list of tables keyed by `sampleId`, `subset` and `stream`
+#'   (`alphaBySample`, `phyloBySample`).
+#' @param depths `NULL`, or `rawDepthBySample` (one row per sample: `sampleId`,
+#'   `sampling_depth_raw`). When given, every frame gets the natural log of it as the column
+#'   [depthCovariate()]; a sample of a frame without a depth is an error.
+#' @return `[[stream]][[subset]]` data.frames, rownames = sample ids. Only combinations with rows.
+#' @export
+responseFrames <- function(ps, tables, depths = NULL) {
+  fn <- "responseFrames"
+  .checkTableList(tables, fn)
+  for (nm in names(tables)) {
+    validateBySample(tables[[nm]], nm, keys = c("sampleId", "subset", "stream"))
+    if (anyNA(tables[[nm]]$stream))
+      stop(fn, ": ", nm, " has rows with no stream (NA). Put a response that does not depend on ",
+           "normalisation in coreMetadata and name it in `coreResponses`.", call. = FALSE)
+  }
+  rows <- do.call(rbind, lapply(unname(tables), function(t)
+    data.frame(sampleId = t$sampleId, subset = t$subset, stream = t$stream, stringsAsFactors = FALSE)))
+  if (!is.null(depths))
+    tables <- c(tables, list(rawDepthBySample = .logDepths(depths, unique(rows$sampleId), fn)))
+
+  sapply(unique(rows$stream), function(stream) {
+    ofStream <- rows[rows$stream == stream, ]
+    sapply(unique(ofStream$subset), function(subset) {
+      joined <- joinSampleTables(ps, tables, subset = subset, stream = stream)
+      d <- data.frame(phyloseq::sample_data(joined), check.names = FALSE)
+      droplevels(d[rownames(d) %in% ofStream$sampleId[ofStream$subset == subset], , drop = FALSE])
+    }, simplify = FALSE)
+  }, simplify = FALSE)
+}
+
+# rawDepthBySample as a table holding only the depth covariate; `needed` samples must have one.
+.logDepths <- function(depths, needed, fn) {
+  validateBySample(depths, "rawDepthBySample")
+  if (!"sampling_depth_raw" %in% names(depths))
+    stop(fn, ": rawDepthBySample has no sampling_depth_raw column.", call. = FALSE)
+  d <- depths$sampling_depth_raw
+  without <- setdiff(needed, depths$sampleId[!is.na(d) & d > 0])
+  if (length(without))
+    stop(fn, ": ", length(without), " sample(s) have no raw depth in rawDepthBySample: ",
+         paste(utils::head(without, 10L), collapse = ", "), ".", call. = FALSE)
+  out <- data.frame(sampleId = depths$sampleId, stringsAsFactors = FALSE)
+  out[[depthCovariate()]] <- log(d)
+  out
+}
+
+#' The samples of one stream and subset that alpha models may use.
+#'
+#' A sample counts when it has a value for every Hill number in the table, so the responses of a
+#' fixed cohort share their samples, and `hill_method` does not mark its row `"extrapolated"`.
+#'
+#' @param alphaBySample the table, keyed by `sampleId`, `subset` and `stream`, with `hill_method`
+#'   (`observed`, `interpolated`, `extrapolated`, or NA where it does not apply).
+#' @param stream,subset the stream label and the subset name. One that the table does not have is
+#'   an error.
+#' @return sample ids; `character(0)` when that subset has no rows in that stream.
+#' @export
+alphaSamples <- function(alphaBySample, stream, subset) {
+  fn <- "alphaSamples"
+  validateBySample(alphaBySample, "alphaBySample", keys = c("sampleId", "subset", "stream"))
+  hill <- intersect(paste0("hill_q", 0:2), names(alphaBySample))
+  if (!length(hill) || !"hill_method" %in% names(alphaBySample))
+    stop(fn, ": alphaBySample needs the Hill number columns (hill_q0, ...) and hill_method.",
+         call. = FALSE)
+  if (!stream %in% alphaBySample$stream)
+    stop(fn, ": alphaBySample has no stream '", stream, "'; it has: ",
+         paste(unique(alphaBySample$stream), collapse = ", "), ".", call. = FALSE)
+  if (!subset %in% alphaBySample$subset)
+    stop(fn, ": alphaBySample has no subset '", subset, "'; it has: ",
+         paste(unique(alphaBySample$subset), collapse = ", "), ".", call. = FALSE)
+  hasValue <- Reduce(`&`, lapply(hill, function(h) !is.na(alphaBySample[[h]])))
+  alphaBySample$sampleId[alphaBySample$stream %in% stream & alphaBySample$subset == subset &
+                           hasValue & !alphaBySample$hill_method %in% "extrapolated"]
+}
+
+#' The responses of a subset that a frame has data for.
+#'
+#' @param ds the designSpec.
+#' @param subset the subset name.
+#' @param frame one data.frame of [responseFrames()].
+#' @return response names with a column in `frame` that is not entirely NA. A core response whose
+#'   column is on `sample_data` is included; callers fit those once from `coreMetadata`, so they
+#'   remove `coreResponses`. Extrapolated Hill numbers count as data: set them to NA in the frame
+#'   (see [alphaSamples()]) before this and [preflightFrames()].
+#' @export
+responsesForFrame <- function(ds, subset, frame) {
+  responses <- responsesForSubset(ds, subset)
+  responses[vapply(responses, .usableResponse, logical(1), d = frame)]
+}
+
+#' Check every response of every subset before fitting anything, over all streams.
+#'
+#' The [preflightResponses()] check for the frames of [responseFrames()]. Streams supply different
+#' metrics, so a community response only has to be usable in one stream of the subset; a core
+#' response must be usable in `coreMetadata`.
+#'
+#' @param frames `[[stream]][[subset]]` data.frames.
+#' @param ds the designSpec.
+#' @param coreResponses responses fitted on `coreMetadata`.
+#' @param coreMetadata the full core table, or NULL.
+#' @return `TRUE`; stops with every problem listed.
+#' @export
+preflightFrames <- function(frames, ds, coreResponses = character(0), coreMetadata = NULL) {
+  subsets <- unique(unlist(lapply(frames, names), use.names = FALSE))
+  if (!length(subsets))
+    stop("responseRouting: no stream has a subset with samples, so there is nothing to fit.",
+         call. = FALSE)
+  problems <- character(0)
+  for (subset in subsets) {
+    ofSubset <- Filter(Negate(is.null), lapply(frames, `[[`, subset))
+    for (resp in responsesForSubset(ds, subset)) {
+      msg <- NULL
+      if (resp %in% coreResponses)
+        msg <- tryCatch({ resolveResponseSource(resp, coreResponses, coreMetadata, NULL); NULL },
+                        error = conditionMessage)
+      else if (!any(vapply(ofSubset, function(d) .usableResponse(resp, d), logical(1))))
+        msg <- paste0("'", resp, "' has no usable data in any stream (",
+                      paste(names(ofSubset), collapse = ", "), "): it is absent, or present and ",
+                      "entirely NA. If it is a core-level measurement, name it in the ",
+                      "`coreResponses` parameter so it is fitted on the full core table.")
+      if (!is.null(msg)) problems <- c(problems, paste0("  [subset '", subset, "'] ", msg))
+    }
+  }
+  .stopUnresolved(problems)
   TRUE
 }

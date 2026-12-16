@@ -278,3 +278,130 @@ test_that("preflight catches a coreResponse missing from coreMetadata", {
 # expressed at this level. The property is about Init()'s CALL ORDER, so it is pinned
 # in modules/fitResponseModels/tests/testthat/test-preflight-ordering.R instead.
 # Deleting it outright would have quietly dropped a real guarantee.
+
+# ======================================================================
+# Frames per stream: responseFrames / alphaSamples / responsesForFrame / preflightFrames
+# ======================================================================
+# Five samples; s5 has no metrics. Stream a covers s1-s4, b covers s2-s4. Values name their row.
+.frPs <- function() {
+  ids <- paste0("s", 1:5)
+  phyloseq::phyloseq(
+    phyloseq::otu_table(matrix(1:10, 2, dimnames = list(c("t1", "t2"), ids)), taxa_are_rows = TRUE),
+    phyloseq::sample_data(data.frame(
+      group = factor(c("x", "x", "y", "y", "z"), levels = c("x", "y", "z")),
+      pH = c(5, 6, 7, 8, 9), row.names = ids)))
+}
+.frAlpha <- function() {
+  one <- function(stream, subset, n, base)
+    data.frame(sampleId = paste0("s", n), subset = subset, stream = stream, hill_q0 = base + n,
+               hill_method = ifelse(n == 2, "extrapolated", "interpolated"))
+  d <- rbind(one("a", "whole", 1:4, 10), one("b", "whole", 2:4, 20), one("b", "guild", 3:4, 30))
+  d[c(5, 2, 9, 7, 1, 4, 6, 3, 8), ]
+}
+.frPhylo <- function()
+  data.frame(sampleId = c("s4", "s2", "s3"), subset = "whole", stream = "b", faith_pd = c(4, 2, 3))
+.frDepths <- function()
+  data.frame(sampleId = paste0("s", 5:1), sampling_depth_raw = c(500, 400, 300, 200, 100))
+
+test_that("responseFrames gives one frame per stream and subset, values matched by sample id", {
+  fr <- responseFrames(.frPs(), list(alphaBySample = .frAlpha(), phyloBySample = .frPhylo()))
+  expect_setequal(names(fr), c("a", "b"))
+  expect_named(fr$a, "whole")
+  expect_setequal(names(fr$b), c("whole", "guild"))
+  expect_identical(rownames(fr$a$whole), paste0("s", 1:4))
+  expect_identical(rownames(fr$b$whole), paste0("s", 2:4))
+  expect_identical(rownames(fr$b$guild), c("s3", "s4"))
+  expect_equal(fr$a$whole$hill_q0, 10 + 1:4)
+  expect_equal(fr$b$whole$hill_q0, 20 + 2:4)
+  expect_equal(fr$b$whole$faith_pd, 2:4)
+  expect_equal(fr$b$whole$pH, c(6, 7, 8))
+  expect_false("faith_pd" %in% names(fr$a$whole))      # phylo has no stream a
+  expect_identical(levels(fr$a$whole$group), c("x", "y"))
+  expect_identical(levels(fr$b$guild$group), "y")
+  expect_identical(class(fr$a$whole), "data.frame")
+  expect_false(any(c("stream", "subset", "sampleId", "logRawDepth") %in% names(fr$a$whole)))
+})
+
+test_that("responseFrames: a sample in only one table of a stream keeps its row", {
+  fr <- responseFrames(.frPs(), list(alphaBySample = .frAlpha(), phyloBySample = .frPhylo()[-1, ]))
+  expect_equal(fr$b$whole$faith_pd, c(2, 3, NA))
+  expect_equal(fr$b$whole$hill_q0, 22:24)
+})
+
+test_that("responseFrames adds the natural log of raw depth, by sample id", {
+  fr <- responseFrames(.frPs(), list(alphaBySample = .frAlpha()), .frDepths())
+  expect_equal(fr$b$whole[[depthCovariate()]], log(c(200, 300, 400)))
+  expect_equal(fr$b$guild[[depthCovariate()]], log(c(300, 400)))
+  # s5 is in no frame, so it needs no depth; s3 is
+  expect_silent(responseFrames(.frPs(), list(alphaBySample = .frAlpha()), .frDepths()[-1, ]))
+  expect_error(responseFrames(.frPs(), list(alphaBySample = .frAlpha()), .frDepths()[-3, ]),
+               "no raw depth.*s3")
+  for (bad in list(NA, 0)) {
+    d <- .frDepths(); d$sampling_depth_raw[3] <- bad
+    expect_error(responseFrames(.frPs(), list(alphaBySample = .frAlpha()), d), "no raw depth.*s3")
+  }
+  expect_error(responseFrames(.frPs(), list(alphaBySample = .frAlpha()),
+                              rbind(.frDepths(), .frDepths()[1, ])), "rawDepthBySample.*duplicate")
+  expect_error(responseFrames(.frPs(), list(alphaBySample = .frAlpha()), .frDepths()["sampleId"]),
+               "sampling_depth_raw")
+})
+
+test_that("responseFrames stops on duplicate ids, unknown samples, missing keys and NA streams", {
+  ps <- .frPs(); a <- .frAlpha()
+  expect_error(responseFrames(ps, list(alphaBySample = rbind(a, a[1, ]))), "alphaBySample.*duplicate")
+  x <- a; x$sampleId[1] <- "s9"
+  expect_error(responseFrames(ps, list(alphaBySample = x)), "alphaBySample.*s9")
+  expect_error(responseFrames(ps, list(alphaBySample = a[names(a) != "stream"])),
+               "alphaBySample.*stream")
+  x <- a; x$stream[1] <- NA
+  expect_error(responseFrames(ps, list(alphaBySample = x)), "alphaBySample.*no stream.*coreResponses")
+})
+
+test_that("alphaSamples gives the samples with a value that was not extrapolated", {
+  a <- .frAlpha()
+  expect_setequal(alphaSamples(a, "a", "whole"), c("s1", "s3", "s4"))
+  expect_setequal(alphaSamples(a, "b", "whole"), c("s3", "s4"))
+  expect_identical(alphaSamples(a, "a", "guild"), character(0))    # real labels, no rows
+  a$hill_q0[a$stream == "a" & a$sampleId == "s1"] <- NA
+  expect_setequal(alphaSamples(a, "a", "whole"), c("s3", "s4"))
+  a$hill_method[a$stream == "a" & a$sampleId == "s3"] <- NA        # not marked: not extrapolated
+  expect_setequal(alphaSamples(a, "a", "whole"), c("s3", "s4"))
+  a$hill_q1 <- ifelse(a$sampleId == "s4", NA, 1)                  # one order missing
+  expect_identical(alphaSamples(a, "a", "whole"), "s3")
+  expect_error(alphaSamples(a, "c", "whole"), "stream 'c'")
+  expect_error(alphaSamples(a, "a", "other"), "subset 'other'")
+  expect_error(alphaSamples(a[names(a) != "hill_method"], "a", "whole"), "hill_method")
+})
+
+.frDs <- function(...) designSpec(
+  responses = c(list(hill_q0 = list(scope = "bySubset"), faith_pd = list(scope = "whole"),
+                     pH = list(scope = "whole")), list(...)),
+  structures = list(plain = ~ group))
+
+test_that("a response in one stream is fitted there only, and passes preflight", {
+  fr <- responseFrames(.frPs(), list(alphaBySample = .frAlpha(), phyloBySample = .frPhylo()))
+  ds <- .frDs()
+  core <- data.frame(id = paste0("s", 1:5), pH = 5:9)
+  expect_identical(responsesForFrame(ds, "whole", fr$a$whole), c("hill_q0", "pH"))
+  expect_identical(responsesForFrame(ds, "whole", fr$b$whole), c("hill_q0", "faith_pd", "pH"))
+  expect_identical(responsesForFrame(ds, "guild", fr$b$guild), "hill_q0")
+  f <- fr$b$whole; f$faith_pd <- NA_real_
+  expect_identical(responsesForFrame(ds, "whole", f), c("hill_q0", "pH"))
+  expect_true(preflightFrames(fr, ds, "pH", core))
+})
+
+test_that("preflightFrames lists every response usable in no stream of a subset", {
+  fr <- responseFrames(.frPs(), list(alphaBySample = .frAlpha(), phyloBySample = .frPhylo()))
+  core <- data.frame(id = paste0("s", 1:5), pH = 5:9)
+  ds <- .frDs(nowhere = list(scope = "whole"), soilC = list(scope = "whole"),
+              onlyWhole = list(scope = "bySubset"))
+  fr$a$whole$onlyWhole <- 1
+  err <- tryCatch(preflightFrames(fr, ds, c("pH", "soilC"), core), error = conditionMessage)
+  expect_match(err, "3 response\\(s\\)")
+  expect_match(err, "subset 'whole'.*'nowhere'.*any stream \\(b, a\\)")
+  expect_match(err, "'soilC'.*coreMetadata")
+  expect_match(err, "subset 'guild'.*'onlyWhole'.*any stream \\(b\\)")
+  # a core response is read from coreMetadata, never from the copy in the frame
+  expect_error(preflightFrames(fr, .frDs(), "pH", core["id"]), "'pH'.*coreMetadata")
+  expect_error(preflightFrames(list(), ds), "no stream")
+})

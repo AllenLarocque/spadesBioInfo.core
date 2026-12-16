@@ -70,3 +70,49 @@ mapSubsets <- function(ps_bySubset, subsets, fn) {
   })
   list(tables = tables, artifacts = artifacts, plots = plots, skipped = skipped)
 }
+
+#' Run a per-subset analysis over several streams.
+#'
+#' [mapSubsets()] for each stream in turn, with the stream recorded everywhere.
+#'
+#' @param streamsBySubset `[[stream label]][[subset]]`, each leaf a stream ([newStream()]).
+#' @param labels the stream labels to run, in order (the module's entry of the stream plan).
+#' @param subsets "all" | "whole" | character vector, as in [resolveSubsets()].
+#' @param fn function(stream, subsetName), returning what [mapSubsets()] asks for (NULL = skip).
+#' @return list(tables, artifacts, plots, skipped):
+#'   - tables: named list; each table row-bound, with leading `stream` and `subset` columns.
+#'   - artifacts, plots: named lists keyed "<stream>__<subset>__<name>".
+#'   - skipped: data.frame(stream, subset), one row per combination where fn returned NULL.
+#' @export
+mapStreams <- function(streamsBySubset, labels, subsets, fn) {
+  if (!length(labels))
+    stop("mapStreams: no stream to run; the module has no entry in the stream plan.", call. = FALSE)
+  if (anyDuplicated(labels))
+    stop("mapStreams: stream(s) asked for more than once: ",
+         paste(unique(labels[duplicated(labels)]), collapse = ", "), ".", call. = FALSE)
+  unknown <- setdiff(labels, names(streamsBySubset))
+  if (length(unknown))
+    stop("mapStreams: stream(s) not in streamsBySubset: ", paste(unknown, collapse = ", "),
+         ". Available: ", paste(names(streamsBySubset), collapse = ", "), ".", call. = FALSE)
+  # every stream's subsets are checked before the first one runs
+  for (label in labels) resolveSubsets(streamsBySubset[[label]], subsets)
+
+  tableAcc <- list(); artifacts <- list(); plots <- list(); skipped <- list()
+  for (label in labels) {
+    res <- mapSubsets(streamsBySubset[[label]], subsets, fn)
+    for (tn in names(res$tables)) {
+      df <- res$tables[[tn]]
+      if ("stream" %in% names(df))
+        stop("mapStreams: table '", tn, "' already has a `stream` column.", call. = FALSE)
+      tagged <- cbind(stream = rep(label, nrow(df)), df, stringsAsFactors = FALSE)
+      tableAcc[[tn]] <- c(tableAcc[[tn]], list(tagged))
+    }
+    tag <- function(x) if (length(x)) stats::setNames(x, paste(label, names(x), sep = "__"))
+    artifacts <- c(artifacts, tag(res$artifacts))
+    plots     <- c(plots, tag(res$plots))
+    skipped[[label]] <- data.frame(stream = rep(label, length(res$skipped)), subset = res$skipped,
+                                   stringsAsFactors = FALSE)
+  }
+  bind <- function(parts) { d <- do.call(rbind, unname(parts)); rownames(d) <- NULL; d }
+  list(tables = lapply(tableAcc, bind), artifacts = artifacts, plots = plots, skipped = bind(skipped))
+}
