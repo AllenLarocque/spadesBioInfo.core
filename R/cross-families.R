@@ -28,10 +28,10 @@ crossFamilyRegistry <- function() {
                   extra = function(n) intersect(phyloMetricColumns(), n)))),
     response = list(kind = "compare", compare = compareResponse, sources = list(
       coefficients = src("fitResponseModels", "coefficients",
-                         c("subset", "response", "structure", "term"),
+                         c("cohort", "subset", "response", "structure", "term"),
                          c("estimate", "std_error", "conf_low", "conf_high", "p_value",
                            "model_id", "formula", "family", "sample_source")),
-      glance = src("fitResponseModels", "glance", c("subset", "model_id"),
+      glance = src("fitResponseModels", "glance", c("cohort", "subset", "model_id"),
                    c("n_obs", "converged")))),
     community = list(kind = "compare", compare = compareCommunity, sources = list(
       ordination = src("unconstrainedOrdination", "unconstrainedOrdinationComparison",
@@ -45,6 +45,21 @@ crossFamilyRegistry <- function() {
                  "taxon"),
                c("qval", "N", "error"), unique = FALSE)))
   )
+}
+
+#' The streams that can be compared: those every amplicon has.
+#'
+#' Amplicons are compared only on the same stream label. Check draws (`-r<i>`) are left out. Rows
+#' without a stream count as one shared label, so `NA` is returned when every amplicon has such rows.
+#' @param rows data.frame with an `amplicon` column and, for runs that have them, `stream`.
+#' @param amplicons amplicon names.
+#' @return character vector of labels (and perhaps `NA`), in the order of the first amplicon's rows.
+#' @export
+selectStreams <- function(rows, amplicons) {
+  stream <- .streamOf(rows)
+  per <- lapply(amplicons, function(a) unique(stream[rows$amplicon == a]))
+  shared <- if (length(per)) Reduce(intersect, per) else character()
+  shared[!grepl("-r[0-9]+$", shared)]
 }
 
 #' Choose the subsets a cross-run comparison shows.
@@ -131,4 +146,85 @@ validateSubsetPairs <- function(pairs, amplicons, available) {
                       detail = paste(det, collapse = "; "), stringsAsFactors = FALSE)
   }
   list(selected = sel, coverage = cov)
+}
+
+# Keep the rows of one source whose stream every amplicon with rows here has; a source that only one run
+# has keeps its rows. `within` names a column whose values are matched separately. The coverage rows say
+# what is left out: status `no_shared_stream` where nothing is shared, `present` with a "not compared"
+# detail where other streams are. Check draws are never compared and not listed.
+.matchStreams <- function(family, source, x, amplicons, within = NULL) {
+  unit <- if (is.null(within)) rep("", nrow(x)) else as.character(x[[within]])
+  keep <- rep(FALSE, nrow(x))
+  listed <- function(y) {
+    paste(vapply(intersect(amplicons, y$amplicon), function(a) {
+      s <- unique(y$stream[y$amplicon == a])
+      paste0(a, ": ", paste(ifelse(is.na(s), "no label", s), collapse = ","))
+    }, ""), collapse = "; ")
+  }
+  units <- unique(unit)
+  none <- some <- character()
+  for (k in seq_along(units)) {
+    i <- which(unit == units[k])
+    y <- x[i, c("amplicon", "stream")]
+    shared <- selectStreams(y, intersect(amplicons, y$amplicon))
+    keep[i] <- y$stream %in% shared
+    out <- y[!keep[i] & !grepl("-r[0-9]+$", y$stream), ]
+    if (!length(shared)) none[units[k]] <- listed(y)
+    else if (nrow(out)) some[units[k]] <- listed(out)
+  }
+  src <- crossFamilyRegistry()[[family]]$sources[[source]]
+  row <- function(det, status, prefix = "") {
+    if (!length(det)) return(emptyCoverage())
+    if (!is.null(within)) det <- vapply(unique(det), function(d)
+      paste0(paste(names(det)[det == d], collapse = ", "), " (", d, ")"), "")
+    data.frame(family = family, amplicon = NA_character_, module = src$module, table = src$table,
+               status = status, detail = paste0(prefix, paste(det, collapse = "; ")),
+               stringsAsFactors = FALSE)
+  }
+  list(rows = x[keep, , drop = FALSE],
+       coverage = rbind(row(none, "no_shared_stream"), row(some, "present", "not compared: ")))
+}
+
+# Compare one family stream by stream. `sources` are the tables whose streams are matched, each on its
+# own; the other tables in `rows` are only joined to them. `one(rows, selected, stream)` gets the rows of
+# one stream and its selected subsets and returns a named list of tables, which are stacked behind a
+# leading `stream` column.
+.compareByStream <- function(family, rows, params, sources, one, within = NULL) {
+  rows <- lapply(rows[!vapply(rows, is.null, logical(1))], function(x) { x$stream <- .streamOf(x); x })
+  sources <- intersect(sources, names(rows))
+  want <- if (is.null(params$subsets)) "shared" else params$subsets
+  stacked <- .stackSubsets(rows, sources)
+  inFamily <- unique(stacked$amplicon)
+  # A named subset that a run lacks altogether is an error; one missing in a single stream is not.
+  if (!identical(want, "shared")) selectSubsets(stacked, want, intersect(params$amplicons, inFamily))
+
+  coverage <- list(emptyCoverage())
+  for (nm in sources) {
+    m <- .matchStreams(family, nm, rows[[nm]], params$amplicons, within)
+    rows[[nm]] <- m$rows
+    coverage <- c(coverage, list(m$coverage))
+  }
+  addStream <- function(tables, stream) lapply(tables, function(x)
+    data.frame(stream = rep(stream, nrow(x)), x, stringsAsFactors = FALSE, check.names = FALSE))
+  parts <- list()
+  for (s in unique(unlist(lapply(rows[sources], function(x) x$stream)))) {
+    r <- lapply(rows, function(x) x[x$stream %in% s, , drop = FALSE])
+    sub <- .stackSubsets(r, sources)
+    # A run that has the family but no table on this stream does not hold its subsets back.
+    p <- params
+    p$amplicons <- setdiff(params$amplicons, setdiff(inFamily, sub$amplicon))
+    if (!identical(want, "shared"))
+      p$subsets <- intersect(want, selectSubsets(sub, "shared", p$amplicons))
+    ch <- .chooseSubsets(family, sub, p)
+    if (!is.na(s) && nrow(ch$coverage)) ch$coverage$detail <- paste0("stream ", s, " - ", ch$coverage$detail)
+    coverage <- c(coverage, list(ch$coverage))
+    parts <- c(parts, list(addStream(one(r, ch$selected, s), s)))
+  }
+  if (!length(parts)) parts <- list(addStream(one(list(), character(), NA_character_), NA_character_))
+  tables <- lapply(stats::setNames(names(parts[[1L]]), names(parts[[1L]])), function(n) {
+    x <- do.call(rbind, lapply(parts, `[[`, n))
+    rownames(x) <- NULL
+    x
+  })
+  list(tables = tables, coverage = do.call(rbind, coverage))
 }

@@ -10,10 +10,11 @@
 #   sampleId   = phyloseq::sample_names()
 #   subset     = the `...BySubset` list name
 #   normMethod = the normalization method
+#   stream     = the normalisation stream's label; NA = does not depend on normalisation
 # `method` is deliberately NOT a key: the ML tables already use a `method` column for
 # rf/xgboost/glmnet, so a key of that name would be ambiguous.
 
-.KEYS_BY_SAMPLE <- c("sampleId", "subset", "normMethod")
+.KEYS_BY_SAMPLE <- c("sampleId", "subset", "normMethod", "stream")
 
 # Shared checks for a keyed table. `fn` is the calling validator, `name` the object's name.
 .validateKeyed <- function(x, name, keys, fn) {
@@ -38,8 +39,11 @@
     if (!is.character(x[[k]]))
       stop(fn, ": ", name, " key column '", k, "' must be character (got ",
            paste(class(x[[k]]), collapse = "/"), ").", call. = FALSE)
+    if (k == "stream" && any(x[[k]] %in% ""))
+      stop(fn, ": ", name, " key column 'stream' has empty labels; use NA for values that do not ",
+           "depend on normalisation.", call. = FALSE)
     nNA <- sum(is.na(x[[k]]))
-    if (nNA)
+    if (nNA && k != "stream")      # an NA stream = does not depend on normalisation
       stop(fn, ": ", name, " key column '", k, "' has ", nNA, " NA value(s).", call. = FALSE)
   }
   # Built from x[[k]] so it works on data.tables and tibbles (whose `[` differs).
@@ -71,14 +75,15 @@ validateByTaxon <- function(x, name) {
 #' Validate a `...BySample` table.
 #'
 #' A `...BySample` table is a data.frame keyed by a character `sampleId` column
-#' (= `phyloseq::sample_names()`), plus `subset` and/or `normMethod` where relevant. Key
-#' columns are character with no NA, and no key COMBINATION is duplicated (an `alphaBySample`
+#' (= `phyloseq::sample_names()`), plus `subset`, `normMethod` and/or `stream` where relevant.
+#' Key columns are character with no NA, and no key COMBINATION is duplicated (an `alphaBySample`
 #' table repeats each `sampleId` once per subset; `(sampleId, subset)` is what is unique).
+#' Only `stream` may be NA: such a row does not depend on normalisation.
 #'
 #' @param x the table.
 #' @param name the object's name (e.g. `"alphaBySample"`), used in every error message.
-#' @param keys the key columns: a subset of `c("sampleId", "subset", "normMethod")` that
-#'   includes `"sampleId"`. `method` is refused -- it is the ML tables' rf/xgboost column,
+#' @param keys the key columns: a subset of `c("sampleId", "subset", "normMethod", "stream")`
+#'   that includes `"sampleId"`. `method` is refused -- it is the ML tables' rf/xgboost column,
 #'   and the normalization key is `normMethod`.
 #' @return `x`, invisibly. Errors (stop) on any violation.
 #' @export
@@ -351,6 +356,10 @@ taxonAnnotationFrame <- function(ps, tables, columns) {
 #' * A table with a `subset` key is first filtered to `subset`; `subset = NULL` is then an error.
 #'   A table with ZERO rows for that subset contributes no columns (e.g. `phyloBySample` has
 #'   rows only for the subsets calcPhyloDiversity computed).
+#' * A table with a `stream` key is filtered to `stream` in the same way; `stream = NULL` is then
+#'   an error. A table without the stream adds no columns (e.g. `phyloBySample` has only
+#'   `rawDepth`), but a stream that no table has is an error: the label is wrong. So is a row
+#'   whose stream is NA, which would otherwise reach every stream or none unnoticed.
 #' * A table WITH rows that lacks some of `ps`'s samples gives those samples NA -- this
 #'   reproduces `attachPhyloMetrics()`. Any other mismatch is an error: a table sample not in
 #'   `ps`, a `sampleId` still duplicated after the subset filter (e.g. several `normMethod`s --
@@ -367,9 +376,10 @@ taxonAnnotationFrame <- function(ps, tables, columns) {
 #' @param tables a named list of `...BySample` data.frames.
 #' @param columns `NULL` (all non-key columns) or a character vector of columns to join.
 #' @param subset the subset name, required when any table has a `subset` key.
+#' @param stream the stream label, required when any table has a `stream` key.
 #' @return `ps` with the joined columns on its `sample_data`.
 #' @export
-joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL) {
+joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL, stream = NULL) {
   fn <- "joinSampleTables"
   if (!methods::is(ps, "phyloseq")) stop(fn, ": `ps` is not a phyloseq object.", call. = FALSE)
   .checkTableList(tables, fn)
@@ -377,11 +387,14 @@ joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL) {
     stop(fn, ": `columns` must be NULL or a character vector without NA or repeats.", call. = FALSE)
   if (!is.null(subset) && (!is.character(subset) || length(subset) != 1L || is.na(subset)))
     stop(fn, ": `subset` must be NULL or a single string.", call. = FALSE)
+  if (!is.null(stream) && (!is.character(stream) || length(stream) != 1L || is.na(stream)))
+    stop(fn, ": `stream` must be NULL or a single string.", call. = FALSE)
 
   samples <- phyloseq::sample_names(ps)
   .rejectBadSampleIds(samples, paste0(fn, ": `ps`"))
   rowsFor <- list()            # name -> filtered table, only tables with rows
   available <- character(0)    # every non-key column any table carries (incl. zero-row ones)
+  streams <- character(0)      # every stream label any table has
   for (nm in names(tables)) {
     t <- tables[[nm]]
     keys <- intersect(.KEYS_BY_SAMPLE, names(t))
@@ -394,9 +407,19 @@ joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL) {
         stop(fn, ": ", nm, " is keyed by subset, so `subset` is required.", call. = FALSE)
       t <- t[t$subset == subset, , drop = FALSE]
     }
+    if ("stream" %in% names(t)) {
+      if (is.null(stream))
+        stop(fn, ": ", nm, " is keyed by stream, so `stream` is required.", call. = FALSE)
+      if (anyNA(t$stream))
+        stop(fn, ": ", nm, " has rows with no stream (NA); give each row its stream, or leave the ",
+             "column out of a table that does not depend on normalisation.", call. = FALSE)
+      streams <- union(streams, tables[[nm]]$stream)
+      t <- t[t$stream == stream, , drop = FALSE]
+    }
     if (!nrow(t)) next
     if (anyDuplicated(t$sampleId))
-      stop(fn, ": ", nm, " still has duplicate sampleIds after the subset filter (keys: ",
+      stop(fn, ": ", nm, " still has duplicate sampleIds after the subset ",
+           if ("stream" %in% keys) "and stream ", "filter (keys: ",
            paste(keys, collapse = ", "), "); filter it to one row per sample first.",
            call. = FALSE)
     extra <- setdiff(t$sampleId, samples)
@@ -406,6 +429,9 @@ joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL) {
            if (length(extra) > 10L) ", ..." else "", ").", call. = FALSE)
     rowsFor[[nm]] <- t
   }
+  if (length(streams) && !stream %in% streams)
+    stop(fn, ": no table has rows for stream '", stream, "'; the tables have: ",
+         paste(streams, collapse = ", "), ".", call. = FALSE)
 
   if (!is.null(columns)) {
     unknown <- setdiff(columns, available)
@@ -420,7 +446,9 @@ joinSampleTables <- function(ps, tables, columns = NULL, subset = NULL) {
       owners <- names(tables)[vapply(tables, function(t) any(skipped %in% names(t)), logical(1))]
       message(fn, ": requested column(s) ", paste(skipped, collapse = ", "), " not added: ",
               if (length(owners) > 1L) "their tables have" else "their table has", " no rows",
-              if (!is.null(subset)) paste0(" for subset '", subset, "'") else "", ".")
+              if (!is.null(subset)) paste0(" for subset '", subset, "'") else "",
+              if (!is.null(stream)) paste0(if (is.null(subset)) " for" else ",", " stream '", stream, "'"),
+              ".")
     }
   }
 
@@ -557,6 +585,8 @@ validatePsAlphaBySubset <- function(x) {
 #'
 #' * `hill_q0`, `hill_q1`, `hill_q2`, each with `_lo` / `_hi` (`size` arm; `hillProfile()`
 #'   estimates q = 0, 1, 2 -- adding an order there must add it here);
+#' * `hill_method` and `coverage`: how each row's Hill numbers were obtained (`observed`,
+#'   `interpolated`, `extrapolated`) and their sample coverage -- descriptions, not diversity metrics;
 #' * `dominance_DBP` (`size` arm);
 #' * `breakaway_richness`, `_se`, `_model`, `_converged`, `_reason` (`size` arm, `useBreakaway`);
 #' * the retained-for-continuity `measures`: every name `phyloseq::estimate_richness()` accepts
@@ -574,7 +604,7 @@ alphaMetricColumns <- function() {
   measures <- c("Observed", "Chao1", "ACE", "Shannon", "Simpson", "InvSimpson", "Fisher")
   oracle <- c("observed_richness_oracle", "asymptotic_richness_oracle",
               paste0(breakaway, "_oracle"))
-  c(hill, "dominance_DBP", breakaway, measures, oracle)
+  c(hill, "hill_method", "coverage", "dominance_DBP", breakaway, measures, oracle)
 }
 
 #' Every per-sample metric column calcPhyloDiversity emits.

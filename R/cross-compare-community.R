@@ -11,9 +11,24 @@
 #' @param rows named list with `ordination`, `rda` and/or `da` (from `readRunTables()`).
 #' @param ds study design (unused here).
 #' @param params list with `amplicons`, `subsets` and `daQThreshold` (amplicon -> q cutoff).
-#' @return `list(tables = list(communityAcross = <data.frame>), coverage)`.
+#' @return `list(tables = list(communityAcross = <data.frame>), coverage)`; the table leads with
+#'   `stream`. Each analysis is compared only on the streams its amplicons share.
 #' @export
 compareCommunity <- function(rows, ds, params) {
+  amps <- intersect(params$amplicons, unique(as.character(rows$da$amplicon)))
+  thr <- vapply(amps, function(a) .perAmplicon(params$daQThreshold, a), numeric(1))
+  out <- .compareByStream("community", rows, params, c("ordination", "rda", "da"),
+                          function(rows, selected, stream) .communityOne(rows, selected, thr))
+  noCut <- amps[is.na(thr)]
+  if (length(noCut))
+    out$coverage <- rbind(out$coverage, data.frame(family = "community", amplicon = noCut,
+      module = "differentialAbundance", table = "daResults", status = "present",
+      detail = "no qCutoff recorded", stringsAsFactors = FALSE))
+  out
+}
+
+# The community table of one stream. `thr`: amplicon -> q cutoff; NA counts no hits.
+.communityOne <- function(rows, selected, thr) {
   chr <- as.character
   parts <- list()
   mk <- function(subset, analysis, method, distance, term, stat, value, n, amplicon) {
@@ -48,18 +63,10 @@ compareCommunity <- function(rows, ds, params) {
         c(r$r2[i], r$adj_r2[i], r$overall_p_restricted[i]), NA_integer_, r$amplicon[i])
     }
   }
-  cov <- list()
   d <- rows$da
   if (!is.null(d) && nrow(d)) {
     strat <- c("subset", "engine", "model", "rank", "structure", "coef_type", "coef_name")
-    for (a in intersect(params$amplicons, unique(chr(d$amplicon)))) {
-      thr <- .perAmplicon(params$daQThreshold, a)
-      if (is.na(thr)) {
-        cov[[length(cov) + 1L]] <- data.frame(family = "community", amplicon = a,
-          module = "differentialAbundance", table = "daResults", status = "present",
-          detail = "no qCutoff recorded", stringsAsFactors = FALSE)
-        next
-      }
+    for (a in intersect(names(thr)[!is.na(thr)], unique(chr(d$amplicon)))) {
       x <- d[d$amplicon == a, , drop = FALSE]
       key <- do.call(paste, c(lapply(strat, function(s) chr(x[[s]])), sep = "\r"))
       for (k in unique(key)) {
@@ -67,7 +74,7 @@ compareCommunity <- function(rows, ds, params) {
         ok <- (is.na(y$error) | !nzchar(chr(y$error))) & is.finite(y$qval)
         u <- y[ok, , drop = FALSE]
         tested <- length(unique(chr(u$taxon)))
-        hits <- length(unique(chr(u$taxon[u$qval <= thr])))
+        hits <- length(unique(chr(u$taxon[u$qval <= thr[[a]]])))
         N <- suppressWarnings(max(as.numeric(y$N), na.rm = TRUE))
         N <- if (is.finite(N)) as.integer(N) else NA_integer_
         meth <- paste(y$engine[1L], y$model[1L], y$structure[1L], y$coef_type[1L],
@@ -79,9 +86,6 @@ compareCommunity <- function(rows, ds, params) {
   }
   out <- if (length(parts)) do.call(rbind, parts) else .emptyCommunity()
   rownames(out) <- NULL
-  ch <- .chooseSubsets("community", .stackSubsets(rows, c("ordination", "rda", "da")), params)
-  out$selected <- out$subset %in% ch$selected
-  out <- out[names(.emptyCommunity())]
-  covAll <- do.call(rbind, c(list(ch$coverage), cov))
-  list(tables = list(communityAcross = out), coverage = covAll)
+  out$selected <- out$subset %in% selected
+  list(communityAcross = out[names(.emptyCommunity())])
 }

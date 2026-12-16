@@ -17,7 +17,7 @@
   m <- intersect(if (phylo) phyloMetricColumns() else alphaMetricColumns(), names(df))
   if (!phylo) {
     m <- m[!grepl("(_lo|_hi|_oracle)$", m)]
-    m <- setdiff(m, c("breakaway_se", "breakaway_model", "breakaway_converged",
+    m <- setdiff(m, c("hill_method", "coverage", "breakaway_se", "breakaway_model", "breakaway_converged",
                       "breakaway_reason"))
   }
   m[vapply(m, function(n) is.numeric(df[[n]]), logical(1))]
@@ -36,30 +36,50 @@
 }
 
 #' Compare alpha and phylogenetic diversity across amplicons.
+#'
+#' A stream is compared only with the same stream, on the samples every amplicon has on it. Hill
+#' numbers that had to be extrapolated (`hill_method`) are left out: they follow sequencing depth.
 #' @param rows named list with `alpha` and/or `phylo` (from `readRunTables()`).
 #' @param ds study design (unused here).
 #' @param params list with `amplicons`, `subsets`, `alphaIds` (shared joinable ids), `design`
-#'   (data.frame with `id` and `group`), optional `hillSize` (amplicon -> Hill size) and
-#'   `subsetPairs`.
-#' @return `list(tables = list(alphaAcross, alphaAcrossCorrelation), coverage)`.
+#'   (data.frame with `id` and `group`), optional `hillSize` (amplicon -> Hill size, the run's base
+#'   depth; `hill_size` is `NA` on streams at another depth or none) and `subsetPairs`.
+#' @return `list(tables = list(alphaAcross, alphaAcrossCorrelation), coverage)`; both tables lead
+#'   with `stream`.
 #' @export
 compareAlpha <- function(rows, ds, params) {
   ids <- as.character(params$alphaIds)
-  stackedAll <- .stackSubsets(rows, c("alpha", "phylo"))
-  ch <- .chooseSubsets("alpha", stackedAll, params)
   vp <- NULL
   if (length(params$subsetPairs)) {
+    stackedAll <- .stackSubsets(rows, c("alpha", "phylo"))
     avail <- lapply(stats::setNames(params$amplicons, params$amplicons),
                     function(a) unique(stackedAll$subset[stackedAll$amplicon == a]))
     vp <- validateSubsetPairs(params$subsetPairs, params$amplicons, avail)
   }
-  if (!length(ids)) {
-    cov <- rbind(ch$coverage, data.frame(family = "alpha", amplicon = NA_character_,
+  out <- .compareByStream("alpha", rows, params, c("alpha", "phylo"), function(rows, selected, stream)
+    .alphaOne(rows, selected, .streamIds(rows, ids, params$amplicons), vp, params,
+              # the run's one Hill size is its base depth
+              if (is.na(stream) || grepl("@base$", stream)) params$hillSize))
+  if (!length(ids))
+    out$coverage <- rbind(out$coverage, data.frame(family = "alpha", amplicon = NA_character_,
                    module = NA_character_, table = NA_character_, status = "no_matched_cores",
                    detail = NA_character_, stringsAsFactors = FALSE))
-    return(list(tables = list(alphaAcross = .emptyAlphaAcross(),
-                              alphaAcrossCorrelation = .emptyAlphaCor()), coverage = cov))
+  out
+}
+
+# The `ids` every amplicon has on one stream: in its alpha rows or, where those do not cover every
+# amplicon, its phylo rows. All of `ids` when neither does.
+.streamIds <- function(rows, ids, amplicons) {
+  for (x in rows[intersect(c("alpha", "phylo"), names(rows))]) if (all(amplicons %in% x$amplicon)) {
+    for (a in amplicons) ids <- intersect(ids, as.character(x$sampleId[x$amplicon == a]))
+    break
   }
+  ids
+}
+
+# The alpha tables of one stream. `vp`: validated subset pairs, or NULL.
+.alphaOne <- function(rows, selected, ids, vp, params, hillSize) {
+  empty <- list(alphaAcross = .emptyAlphaAcross(), alphaAcrossCorrelation = .emptyAlphaCor())
   design <- params$design
   long <- list()
   for (nm in c("alpha", "phylo")) {
@@ -68,6 +88,7 @@ compareAlpha <- function(rows, ds, params) {
     x <- x[as.character(x$sampleId) %in% ids, , drop = FALSE]
     for (m in .alphaMetrics(x, phylo = nm == "phylo")) {
       v <- as.numeric(x[[m]])
+      if (grepl("^hill_q", m)) v[x[["hill_method"]] %in% "extrapolated"] <- NA
       k <- !is.na(v)
       if (!any(k)) next
       long[[length(long) + 1L]] <- data.frame(
@@ -75,19 +96,16 @@ compareAlpha <- function(rows, ds, params) {
         amplicon = as.character(x$amplicon[k]), value = v[k], stringsAsFactors = FALSE)
     }
   }
-  if (!length(long)) {
-    return(list(tables = list(alphaAcross = .emptyAlphaAcross(),
-                              alphaAcrossCorrelation = .emptyAlphaCor()), coverage = ch$coverage))
-  }
+  if (!length(long)) return(empty)
   L <- do.call(rbind, long)
   rownames(L) <- NULL
   grp <- as.character(design$group[match(L$id, design$id)])
   hs <- vapply(L$amplicon, function(a) {
-    .perAmplicon(params$hillSize, a)
+    .perAmplicon(hillSize, a)
   }, numeric(1), USE.NAMES = FALSE)
   hs[!grepl("^hill_q", L$metric)] <- NA_real_
   across <- data.frame(id = L$id, group = grp, subset = L$subset,
-                       selected = L$subset %in% ch$selected, metric = L$metric,
+                       selected = L$subset %in% selected, metric = L$metric,
                        amplicon = L$amplicon, value = L$value, hill_size = hs,
                        stringsAsFactors = FALSE)
 
@@ -121,7 +139,7 @@ compareAlpha <- function(rows, ds, params) {
     out
   }
   parts <- list()
-  for (s in ch$selected) parts <- c(parts, corSet(s, stats::setNames(rep(list(s), length(amps)), amps)))
+  for (s in selected) parts <- c(parts, corSet(s, stats::setNames(rep(list(s), length(amps)), amps)))
   if (!is.null(vp)) {
     for (lab in unique(vp$label)) {
       one <- vp[vp$label == lab, ]
@@ -130,5 +148,5 @@ compareAlpha <- function(rows, ds, params) {
   }
   cor <- if (length(parts)) do.call(rbind, parts) else .emptyAlphaCor()
   rownames(cor) <- NULL
-  list(tables = list(alphaAcross = across, alphaAcrossCorrelation = cor), coverage = ch$coverage)
+  list(alphaAcross = across, alphaAcrossCorrelation = cor)
 }

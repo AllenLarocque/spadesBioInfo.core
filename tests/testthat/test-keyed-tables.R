@@ -460,7 +460,7 @@ test_that("alphaMetricColumns / phyloMetricColumns are exactly the documented li
   expect_identical(alphaMetricColumns(), c(
     "hill_q0", "hill_q0_lo", "hill_q0_hi", "hill_q1", "hill_q1_lo", "hill_q1_hi",
     "hill_q2", "hill_q2_lo", "hill_q2_hi",
-    "dominance_DBP",
+    "hill_method", "coverage", "dominance_DBP",
     "breakaway_richness", "breakaway_se", "breakaway_model", "breakaway_converged",
     "breakaway_reason",
     "Observed", "Chao1", "ACE", "Shannon", "Simpson", "InvSimpson", "Fisher",
@@ -532,4 +532,59 @@ test_that("zero-row skip message: exact wording for one table, several tables, a
   expect_message(out <- joinSampleTables(ps, list(rawDepthBySample = empty), columns = "depth"),
                  "^joinSampleTables: requested column\\(s\\) depth not added: their table has no rows\\.\n$")
   expect_identical(out, ps)
+})
+
+# ---- the `stream` key --------------------------------------------------------------------------
+
+streamTbl <- function(stream = c("a", "b"), samples = KT_SMP) {
+  rows <- expand.grid(sampleId = samples, subset = c("whole", "guild"), stream = stream,
+                      stringsAsFactors = FALSE)
+  rows$hill_q0 <- paste(rows$stream, rows$subset, rows$sampleId)
+  rows[rev(seq_len(nrow(rows))), ]      # shuffled: only a join by key gets this right
+}
+
+test_that("validateBySample takes `stream` as a key; it may be NA, the other keys may not", {
+  k <- c("sampleId", "subset", "stream")
+  t <- streamTbl()
+  expect_identical(validateBySample(t, "alphaBySample", keys = k), t)
+  expect_error(validateBySample(t, "alphaBySample", keys = k[1:2]), "duplicate")
+  expect_error(validateBySample(rbind(t, t[1, ]), "alphaBySample", keys = k), "duplicate")
+  na <- streamTbl(stream = NA_character_)
+  expect_identical(validateBySample(na, "x", keys = k), na)
+  expect_error(validateBySample(rbind(na, na[1, ]), "x", keys = k), "duplicate")
+  blank <- t; blank$stream[2] <- ""
+  expect_error(validateBySample(blank, "x", keys = k), "stream.*empty")
+  t$subset[1] <- NA
+  expect_error(validateBySample(t, "x", keys = k), "subset.*NA")
+})
+
+test_that("joinSampleTables filters by stream, and stops when a stream-keyed table gets none", {
+  ps <- ktPs()
+  out <- joinSampleTables(ps, list(alphaBySample = streamTbl()), subset = "guild", stream = "b")
+  expect_identical(phyloseq::sample_data(out)$hill_q0, paste("b guild", phyloseq::sample_names(ps)))
+  expect_false("stream" %in% names(phyloseq::sample_data(out)))
+  expect_error(joinSampleTables(ps, list(alphaBySample = streamTbl()), subset = "whole"),
+               "alphaBySample is keyed by stream")
+  expect_error(joinSampleTables(ps, list(alphaBySample = streamTbl()), subset = "whole",
+                                stream = NA_character_), "`stream`")
+})
+
+test_that("joinSampleTables: a stream that no table has stops; one that another table has does not", {
+  ps <- ktPs()
+  phylo <- streamTbl("b"); names(phylo)[4] <- "faith_pd"
+  expect_error(joinSampleTables(ps, list(alphaBySample = streamTbl(), phyloBySample = phylo),
+                                subset = "whole", stream = "c"), "stream 'c'.*have: b, a")
+  out <- joinSampleTables(ps, list(alphaBySample = streamTbl(), phyloBySample = phylo),
+                          subset = "whole", stream = "a")
+  expect_identical(names(phyloseq::sample_data(out)), c("treatment", "hill_q0"))
+  expect_message(joinSampleTables(ps, list(alphaBySample = streamTbl(), phyloBySample = phylo),
+                                  columns = "faith_pd", subset = "whole", stream = "a"),
+                 "no rows for subset 'whole', stream 'a'")
+})
+
+test_that("joinSampleTables stops on a row with no stream, which would reach every stream or none", {
+  t <- streamTbl()
+  t$stream[t$stream == "a" & t$sampleId == KT_SMP[1]] <- NA
+  expect_error(joinSampleTables(ktPs(), list(alphaBySample = t), subset = "whole", stream = "b"),
+               "alphaBySample has rows with no stream")
 })

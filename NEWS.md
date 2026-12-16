@@ -1,3 +1,42 @@
+# spadesBioInfo.core 0.1.60
+
+Normalisation streams: a stream is a small recipe for one normalised view of the filtered counts, and
+each analysis can run on several of them.
+
+* **UniFrac was wrong, and its values change.** `computeDissimilarity(metric = "unifrac")` used
+  `phyloseq::UniFrac()`, which assumes that every node of the tree has two children and gives wrong
+  distances where one has more, as in FastTree trees. UniFrac is now computed in core and is right for
+  any number of children; on strictly binary trees the values are the same as before. An unrooted
+  tree now stops (phyloseq rooted it at a random tip), and so does one with missing or negative branch
+  lengths. Clear cached `spatialStructure` results that used `"unifrac"` (off by default): they hold the
+  old distances.
+* `streamMethods()` lists the methods with what each can serve; `newStream()` makes a stream;
+  `streamTable()` builds its table; `rarefyOnce()` is the single seeded rarefaction it uses.
+* `streamDraw()` rebuilds one draw of repeated rarefaction, and `streamDistance()` averages distances
+  over the draws (mean and root mean square), cached by content. `subsetDistance()` takes the
+  distances between some of the samples.
+* `defaultStreamPlan()`, `resolveStreamPlan()`, `streamNeeds()`, `leadStream()` and
+  `depthCovariate()` say which module gets which streams, and check that each stream suits its module.
+  The lead stream is the first that is not exploratory.
+* `mapStreams()` runs a per-subset analysis over streams and puts a `stream` column on its tables.
+* `stream` is a key of the `...BySample` tables. `joinSampleTables(stream = )` takes the rows of one
+  stream; a table keyed by stream now needs it.
+* `responseFrames()`, `responsesForFrame()`, `preflightFrames()` and `alphaSamples()` prepare response
+  models per stream.
+* `alphaMetricColumns()` has two more columns, `hill_method` and `coverage`, which describe how the Hill
+  numbers were obtained.
+* Cross-amplicon comparison by stream. `selectStreams()` gives the streams every amplicon has, without
+  check draws. `compareAssembly()`, `compareAlpha()`, `compareResponse()` and `compareCommunity()`
+  compare a stream only with the same stream, and their tables lead with a `stream` column. A table
+  whose amplicons share no stream gets the coverage status `no_shared_stream`; where only some streams
+  are shared, a coverage row lists the others ("not compared: ..."). Hill numbers marked
+  `"extrapolated"` in `hill_method` are left out of the alpha comparison. Response models are
+  compared for the whole cohort only. `hill_size` is given for the base depth only. Runs made before
+  streams are read with `stream = NA` and give the same results as before.
+* `rarefyOnce()`, `streamTable()`, `streamDraw()`, `streamDistance()` and `benchmarkSubsample()` draw the
+  same random numbers on a parallel worker as in the main session, and leave the caller's random number
+  state unchanged.
+
 # spadesBioInfo.core 0.1.59
 
 * `writeRunInfo()`, `readRunInfo()` and `checkRunFinished()` write, read and verify a run manifest
