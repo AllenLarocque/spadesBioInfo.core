@@ -73,7 +73,9 @@ mapSubsets <- function(ps_bySubset, subsets, fn) {
 
 #' Run a per-subset analysis over several streams.
 #'
-#' [mapSubsets()] for each stream in turn, with the stream recorded everywhere.
+#' [mapSubsets()] for each stream in turn, with the stream recorded everywhere. A subset with too
+#' few reads in a stream (as [streamTable()] and [streamDistance()] report it) is skipped with a
+#' message; any other error stops.
 #'
 #' @param streamsBySubset `[[stream label]][[subset]]`, each leaf a stream ([newStream()]).
 #' @param labels the stream labels to run, in order (the module's entry of the stream plan).
@@ -82,7 +84,8 @@ mapSubsets <- function(ps_bySubset, subsets, fn) {
 #' @return list(tables, artifacts, plots, skipped):
 #'   - tables: named list; each table row-bound, with leading `stream` and `subset` columns.
 #'   - artifacts, plots: named lists keyed "<stream>__<subset>__<name>".
-#'   - skipped: data.frame(stream, subset), one row per combination where fn returned NULL.
+#'   - skipped: data.frame(stream, subset), one row per combination where fn returned NULL
+#'     or the subset had too few reads.
 #' @export
 mapStreams <- function(streamsBySubset, labels, subsets, fn) {
   if (!length(labels))
@@ -99,7 +102,11 @@ mapStreams <- function(streamsBySubset, labels, subsets, fn) {
 
   tableAcc <- list(); artifacts <- list(); plots <- list(); skipped <- list()
   for (label in labels) {
-    res <- mapSubsets(streamsBySubset[[label]], subsets, fn)
+    res <- mapSubsets(streamsBySubset[[label]], subsets, function(stream, subsetName)
+      withRestarts(fn(stream, subsetName), streamSkipSubset = function(why) {
+        message("Subset '", subsetName, "' skipped: ", why)
+        NULL
+      }))
     for (tn in names(res$tables)) {
       df <- res$tables[[tn]]
       if ("stream" %in% names(df))

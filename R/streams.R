@@ -84,9 +84,19 @@ rarefyOnce <- function(ps, depth, seed) {
   check(stream$taxa, phyloseq::taxa_names(ps), "taxa")
 }
 
+# A subset has too few reads in a stream to analyse: inside mapStreams() skip that subset, elsewhere
+# stop. A restart, not an error class to catch: an error raised while R evaluates the argument of an S4
+# generic, as in otu_table(streamTable(...)), reaches the caller without its class.
+.stopTooFewReads <- function(...) {
+  skip <- findRestart("streamSkipSubset")
+  if (is.null(skip)) stop(..., call. = FALSE)
+  invokeRestart(skip, paste0(...))
+}
+
 #' The finished phyloseq for a table stream. Built from the samples in
 #' `stream$samples` (in `ps`'s own order), normalised as a whole, then cut to
-#' `stream$taxa` when set. Stops for recipes, which have no single table.
+#' `stream$taxa` when set. Stops for recipes, which have no single table, and when none of the
+#' subset's taxa are in the table ([mapStreams()] then skips that subset).
 #' @export
 streamTable <- function(stream, ps) {
   if (stream$kind == "recipe") {
@@ -113,7 +123,11 @@ streamTable <- function(stream, ps) {
       presence = .mapCounts(rarefyOnce(ps, stream$depth, stream$seed), function(m) (m > 0) * 1),
       stop("streamTable: no builder for method '", stream$method, "'.", call. = FALSE))
   }
-  if (!is.null(stream$taxa))
-    out <- phyloseq::prune_taxa(phyloseq::taxa_names(out) %in% stream$taxa, out)
+  if (!is.null(stream$taxa)) {
+    keep <- phyloseq::taxa_names(out) %in% stream$taxa
+    if (!any(keep))
+      .stopTooFewReads("streamTable: stream '", stream$label, "' has none of the subset's taxa.")
+    out <- phyloseq::prune_taxa(keep, out)
+  }
   out
 }

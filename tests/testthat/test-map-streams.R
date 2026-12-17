@@ -66,3 +66,35 @@ test_that("a table that already has a stream column stops", {
   fn <- function(stream, nm) list(tables = list(res = data.frame(stream = "x")))
   expect_error(mapStreams(msStreams(), "raw", "whole", fn), "'res' already has")
 })
+
+test_that("a subset with too few reads in a stream is skipped with a message; other errors stop", {
+  samples <- paste0("s", 1:4)
+  # t1-t3 everywhere; "rare" only in s1; "shallow" only in s5, which is below the depth
+  m <- rbind(t1 = c(30, 40, 50, 60, 5), t2 = c(50, 40, 30, 20, 0), t3 = c(20, 20, 20, 20, 0),
+             rare = c(40, 0, 0, 0, 0), shallow = c(0, 0, 0, 0, 5))
+  colnames(m) <- paste0("s", 1:5)
+  tax <- matrix("x", 5, 1, dimnames = list(rownames(m), "Genus"))
+  ps <- phyloseq::phyloseq(phyloseq::otu_table(m, taxa_are_rows = TRUE), phyloseq::tax_table(tax))
+  by <- function(method) sapply(c("whole", "rare", "shallow"), function(s)
+    newStream(paste0(method, "@base"), method, samples, depth = 80, reps = 3L, seed = 1L,
+              taxa = if (s != "whole") s), simplify = FALSE)
+  repeated <- by("repeatedRarefaction"); single <- by("singleRarefaction")
+  streams <- list("repeatedRarefaction@base" = repeated, "singleRarefaction@base" = single)
+
+  expect_error(streamTable(single$shallow, ps), "none of the subset's taxa")
+  expect_error(streamDistance(repeated$rare, ps, "bray"), "fewer than 2")
+
+  size <- function(stream, nm)
+    list(tables = list(res = data.frame(n = attr(streamDistance(stream, ps, "bray")$mean, "Size"))))
+  msgs <- testthat::capture_messages(out <- mapStreams(streams, names(streams), "all", size))
+  expect_length(grep("^Subset '(rare|shallow)' skipped: ", msgs), 4L)
+  expect_identical(out$tables$res, data.frame(stream = names(streams), subset = "whole", n = 4L))
+  expect_identical(out$skipped, data.frame(stream = rep(names(streams), each = 2L),
+                                           subset = rep(c("rare", "shallow"), 2L)))
+  # also when the table is built inside another call
+  inside <- function(stream, nm) list(tables = list(n = data.frame(n = nrow(phyloseq::otu_table(streamTable(stream, ps))))))
+  expect_message(out <- mapStreams(streams[2], names(streams)[2], "all", inside), "'shallow' skipped")
+  expect_identical(out$skipped$subset, "shallow")
+  expect_error(mapStreams(streams, names(streams), "all", function(stream, nm) stop("a real problem")),
+               "a real problem")
+})
