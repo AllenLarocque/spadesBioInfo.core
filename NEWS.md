@@ -1,3 +1,10 @@
+# spadesBioInfo.core 0.1.61
+
+* `mapStreams()` skips a subset that has too few reads in a stream, with a message and a row in
+  `skipped`, instead of stopping the run. This happens when `streamTable()` finds none of the subset's
+  taxa or `streamDistance()` finds fewer than 2 samples with reads. Called directly, both still stop;
+  `streamTable()` now says why.
+
 # spadesBioInfo.core 0.1.60
 
 Normalisation streams: a stream is a small recipe for one normalised view of the filtered counts, and

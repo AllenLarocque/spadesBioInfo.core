@@ -182,7 +182,7 @@ streamDistance <- function(stream, ps, metric, cachePath = NULL) {
   if (!metric %in% stream$metrics)
     stop(where, "does not support '", metric, "'; it supports: ",
          paste(stream$metrics, collapse = ", "), ".", call. = FALSE)
-  tooFew <- function() stop(where, "has fewer than 2 samples with reads in every table.", call. = FALSE)
+  tooFew <- function() .stopTooFewReads(where, "has fewer than 2 samples with reads in every table.")
 
   # .cacheExtra: Cache() does not see dimnames, nor the code of the helpers
   if (stream$kind == "recipe") {
