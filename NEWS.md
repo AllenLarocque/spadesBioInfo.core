@@ -1,3 +1,18 @@
+# spadesBioInfo.core 0.1.62
+
+Groundwork for the normalisation assessment.
+
+* `assessmentFlag()` and `bindFlags()`: one flag schema (`layer, check, stream, subset, severity,
+  value, threshold, message`; severity `info`, `warn` or `refuse`) for the assessment checks.
+* `assessLm()` and `assessPermanova()`: one tested term after nuisance terms, with F and p. Both
+  stop when the tested term is the group role, so layers 1 and 2 never test the treatment. An
+  aliased term returns `NA` with a note instead of an error. `assessLm()` reports `r2_partial` (the
+  share the term adds of what the nuisance terms leave); `assessPermanova()` reports `r2` (the
+  term's share of the total sum of squares), permutes within `strata` and leaves the caller's RNG
+  untouched. Rows with `NA` in a used column are dropped; `n` is the count used.
+* New study role `technical` (library-property columns such as batch): `designRole(ds, "technical")`,
+  `NA_character_` when absent. Other roles are unchanged.
+
 # spadesBioInfo.core 0.1.61
 
 * `mapStreams()` skips a subset that has too few reads in a stream, with a message and a row in
