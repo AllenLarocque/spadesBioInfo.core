@@ -85,18 +85,19 @@ designSpec <- function(responses, structures, family = "gaussian", link = "ident
            call. = FALSE)
   }
   list(id = roles$id, group = group, strata = roles$strata, unit = roles$unit,
-       covariates = roles$covariates)
+       covariates = roles$covariates, technical = roles$technical)
 }
 
 #' Resolve a study role to its column name(s).
 #' @param ds a `designSpec` (or `NULL`).
-#' @param role one of "id", "group", "continuous", "strata", "unit", "covariates".
+#' @param role one of "id", "group", "continuous", "strata", "unit", "covariates", "technical"
+#'   (library-property columns, such as batch or extraction plate).
 #' @param override optional explicit value; when non-NULL and not all `NA` it wins.
-#' @return an unnamed `character` (length > 1 possible for "covariates"); `NA_character_` when
+#' @return an unnamed `character` (length > 1 possible for "covariates" and "technical"); `NA_character_` when
 #'   the role is absent.
 #' @export
 designRole <- function(ds, role, override = NA) {
-  role <- match.arg(role, c("id", "group", "continuous", "strata", "unit", "covariates"))
+  role <- match.arg(role, c("id", "group", "continuous", "strata", "unit", "covariates", "technical"))
   if (!is.null(override) && !all(is.na(override))) return(unname(as.character(override)))
   r <- ds$roles
   v <- switch(role, group = r$group$column, continuous = r$group$continuous, r[[role]])

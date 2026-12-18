@@ -69,3 +69,11 @@ test_that("attachSequencingDepth has no idCol default", {
   core <- data.frame(unique_name = "a")
   expect_error(attachSequencingDepth(core, NULL), "idCol")
 })
+
+test_that("technical role resolves; absent is NA; other roles unchanged", {
+  ds <- mk(c(fullRoles, list(technical = c("batch", "plate"))))
+  expect_identical(designRole(ds, "technical"), c("batch", "plate"))
+  expect_identical(designRole(ds, "strata"), "blk")
+  expect_identical(designRole(mk(fullRoles), "technical"), NA_character_)
+  expect_identical(designRole(mk(list(id = "s", group = "g")), "technical"), NA_character_)
+})
